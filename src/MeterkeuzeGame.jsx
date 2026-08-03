@@ -415,7 +415,7 @@ function RondeKoffer({ addScore, onDone }) {
       >
         <div
           className="absolute -top-3 left-1/2 -translate-x-1/2 px-4 py-0.5 rounded-full border-2 text-[10px] font-bold uppercase tracking-widest"
-          style={{ backgroundColor: C.brownText, borderColor: C.brownText, color: "#F5EFE4" }}
+          style={{ backgroundColor: C.brownText, borderColor: C.brownText, color: "#F7E3CF" }}
         >
           Meetkoffer
         </div>
@@ -1213,8 +1213,9 @@ function RondeVlamstroom({ addScore, onDone }) {
 function StartScreen({ onStart }) {
   return (
     <div className="flex-1 flex flex-col">
-      <div className="py-3 px-5 text-center" style={{ backgroundColor: C.bgHeader }}>
-        <span className="text-white font-bold italic text-lg">De Gereedschapskist</span>
+      <div className="py-4 px-5 text-center" style={{ backgroundColor: C.bgHeader }}>
+        <img src="/brand/logo-light.png" alt="PractiQ" className="mx-auto mb-2" style={{ height: 30 }} />
+        <div className="text-white font-bold italic text-lg">De Gereedschapskist</div>
       </div>
       <div className="flex-1 flex flex-col items-center justify-center gap-5 p-8">
         <div className="rounded-full p-7 border-4" style={{ backgroundColor: C.beigeLight, borderColor: C.brownText }}>
@@ -1424,7 +1425,7 @@ export default function MeterkeuzeGame({ initialScreen = "start", onExit }) {
           {lives === 0 && screen !== "end" && <GameOver onRestart={herstartRonde} />}
 
           <div className="py-2 text-center text-[10px]" style={{ color: C.brown }}>
-            Studium B.V. · Vakmanschap CO · MicroGame · De Gereedschapskist · eindterm 8.3, leerdoelen 16 en 17
+            PractiQ · Vakmanschap CO · MicroGame · De Gereedschapskist · eindterm 8.3, leerdoelen 16 en 17
           </div>
         </div>
       </DragProvider>
