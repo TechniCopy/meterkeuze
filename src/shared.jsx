@@ -3,7 +3,8 @@
 // PractiQ microgames): game juice, pointer-based drag & drop, progressbar
 // met levens, MC-controle, intro- en eindschermen.
 import { useState, useEffect, useCallback, useRef, createContext, useContext } from "react";
-import { CheckCircle, XCircle, Star, ArrowRight, RotateCcw, Heart, Lightbulb, ChevronDown, ChevronUp, AlertTriangle } from "lucide-react";
+import { CheckCircle, XCircle, ArrowRight, Heart, Lightbulb, ChevronDown, ChevronUp } from "lucide-react";
+import { LEVENS_PER_MISSIE } from "./microgame/schil.jsx";
 
 // ─── THEME COLORS (huisstijl PractiQ microgames) ───
 
@@ -595,7 +596,7 @@ export function ProgressBar({ currentMission, currentRound, score, lives }) {
       </div>
       <div className="flex items-center gap-3">
         <div className="flex gap-0.5">
-          {[1, 2, 3, 4, 5].map((h) => (
+          {Array.from({ length: LEVENS_PER_MISSIE }, (_, i) => i + 1).map((h) => (
             <Heart
               key={h}
               className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-all duration-300"
@@ -719,7 +720,7 @@ function pickAndShuffle(pool) {
   };
 }
 
-export function MCControle({ pool, addScore, loseLife, onComplete, lastRound = false, label = "Controlevraag", nextLabel, noteer }) {
+export function MCControle({ pool, beantwoord, onComplete, lastRound = false, label = "Controlevraag", nextLabel, noteer }) {
   const [q] = useState(() => pickAndShuffle(pool));
   const [selected, setSelected] = useState(null);
   const [checked, setChecked] = useState(false);
@@ -735,12 +736,10 @@ export function MCControle({ pool, addScore, loseLife, onComplete, lastRound = f
   const handleCheck = () => {
     setChecked(true);
     setAttempts((prev) => prev + 1);
-    if (isCorrect) {
-      addScore(attempts === 0 ? 10 : 5);
-    } else {
-      loseLife();
-      noteer?.(q.les);
-    }
+    // alleen de eerste controle telt voor de kern; een tweede poging na de
+    // hint blijft leerzaam maar levert geen punten meer op
+    if (attempts === 0) beantwoord?.(isCorrect);
+    if (!isCorrect) noteer?.(q.les);
   };
 
   const handleNext = () => {
@@ -836,77 +835,10 @@ export function MCControle({ pool, addScore, loseLife, onComplete, lastRound = f
 }
 
 // ─── END SCREEN ───
-
-// leermomenten = de vaste kern van het leerdoel (altijd tonen)
-// aandacht = de punten waar deze speler zelf de mist in ging (alleen tonen als er zijn)
-export function EndScreen({ score, maxScore, lives, text, leermomenten = [], aandacht = [], onRestart, onExit, exitLabel = "Terug naar het menu" }) {
-  const pct = maxScore > 0 ? (score / maxScore) * 100 : 0;
-  let stars = pct >= 80 ? 3 : pct >= 60 ? 2 : 1;
-  if (lives <= 1 && stars > 1) stars -= 1;
-
-  return (
-    <div className="flex-1 flex flex-col items-center justify-center gap-6 p-8">
-      <div className="flex gap-2">
-        {[1, 2, 3].map((s) => (
-          <Star
-            key={s}
-            className={`w-14 h-14 transition-all duration-500 ${s <= stars ? "fill-amber-400 text-amber-400" : "text-gray-300"}`}
-          />
-        ))}
-      </div>
-      <div className="text-5xl font-bold italic" style={{ color: C.brownText }}>
-        {score}/{maxScore}
-      </div>
-      <div className="flex items-center gap-1">
-        {[1, 2, 3, 4, 5].map((h) => (
-          <Heart key={h} className="w-5 h-5" fill={h <= lives ? "#E74C3C" : "transparent"} stroke={h <= lives ? "#E74C3C" : "#D8C6B0"} />
-        ))}
-      </div>
-      <div className="border-2 rounded-2xl p-6 max-w-lg" style={{ backgroundColor: C.bgCard, borderColor: C.brownText }}>
-        <p className="text-sm text-center leading-relaxed" style={{ color: C.brownText }}>{text}</p>
-      </div>
-
-      {leermomenten.length > 0 && (
-        <div className="border-2 rounded-2xl p-5 max-w-lg w-full" style={{ backgroundColor: C.bgCard, borderColor: C.beigeMid }}>
-          <div className="text-xs font-bold uppercase tracking-widest mb-2.5" style={{ color: C.olive }}>
-            Belangrijkste leermomenten
-          </div>
-          <ul className="flex flex-col gap-2">
-            {leermomenten.map((l) => (
-              <li key={l} className="flex items-start gap-2 text-sm leading-snug" style={{ color: C.brownText }}>
-                <CheckCircle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: C.green }} />
-                {l}
-              </li>
-            ))}
-          </ul>
-          {aandacht.length > 0 && (
-            <>
-              <div className="text-xs font-bold uppercase tracking-widest mt-4 mb-2.5" style={{ color: C.amber }}>
-                Jouw aandachtspunten
-              </div>
-              <ul className="flex flex-col gap-2">
-                {aandacht.map((a) => (
-                  <li key={a} className="flex items-start gap-2 text-sm leading-snug" style={{ color: C.brownText }}>
-                    <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: C.amber }} />
-                    {a}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="flex gap-3 flex-wrap justify-center">
-        <GameButton onClick={onRestart} variant="secondary">
-          <RotateCcw className="w-4 h-4" />
-          Opnieuw spelen
-        </GameButton>
-        {onExit && <GameButton onClick={onExit}>{exitLabel}</GameButton>}
-      </div>
-    </div>
-  );
-}
+//
+// Het eindscherm komt sinds route A uit de gedeelde schil (EindschermKern in
+// src/microgame/schil.jsx): vijf sterren, punten en haalbaar uit de kern, en
+// herkansen per ronde. De eigen sterrenformule van de pilot is vervallen.
 
 // ─── STAP-BANNER (UITLEG / INTERACTIE / MC-CONTROLE) ───
 

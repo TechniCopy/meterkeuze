@@ -12,23 +12,25 @@
 //   R5  De vlamstroom (kaal)     → GM008-uitlezing + drukdalingsproef
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Wrench, Gauge, Thermometer, Zap, Timer, Search, Calculator,
   AlertTriangle, ArrowRight,
 } from "lucide-react";
 import {
   C, useGameJuice, DragProvider, Draggable, DropTarget, ProgressBar,
-  GameButton, FeedbackPopup, IntroScreen, MCControle, EndScreen, StepBanner,
+  GameButton, FeedbackPopup, IntroScreen, MCControle, StepBanner,
   RondeIntro, UitlegItem, UitlegStrook, DragCard,
 } from "./shared.jsx";
+import { useSessie, maakZender, EindschermKern } from "./microgame/schil.jsx";
 
-// Maximale score, opgebouwd uit:
-// R1 koffer inpakken 7×5=35 · R2 meterscenario's 5×5=25
-// R3 drukmetingen 6×5=30 · R4 typeplaatje 3×5 + metingen 2×5=25
-// R5 vlamstroom 3×5 + drukdalingsproef 2×5=25
-// 5 MC-controles ×10=50
-const MAX_SCORE = 190;
+// Score, sterren, levens, het eindscherm en de telemetrie komen sinds route A
+// uit de gedeelde kern van MicroGames 2.0 (src/microgame/). Elke pilotronde
+// met zijn MC-controle is voor de kern een missie met een ronde en een
+// kennisvraag. De handelingen: R1 zeven kofferkaarten (slepen), R2 vijf
+// meterscenario's, R3 zes drukmetingen, R4 drie typeplaatkoppelingen
+// (slepen) plus twee metingen, R5 drie vlamstroomstappen plus twee
+// proefstappen. Haalbaar: 3300.
 
 // ─── APP-KOPPELING (postMessage-contract voor de lesstof-app) ───
 
@@ -41,6 +43,60 @@ function meldVoortgang(payload) {
       "*",
     );
   }
+}
+
+const maakOpzet = () => ({
+  id: GAME_ID,
+  missies: [
+    { id: "m1r1", rondes: [{ id: "r1", handelingen: 7, slepen: true }], kennisvragen: [{ id: "k1" }] },
+    { id: "m1r2", rondes: [{ id: "r2", handelingen: 5 }], kennisvragen: [{ id: "k2" }] },
+    { id: "m2r1", rondes: [{ id: "r3", handelingen: 6 }], kennisvragen: [{ id: "k3" }] },
+    { id: "m2r2", rondes: [{ id: "r4", handelingen: 5, slepen: true }], kennisvragen: [{ id: "k4" }] },
+    { id: "m2r3", rondes: [{ id: "r5", handelingen: 5 }], kennisvragen: [{ id: "k5" }] },
+  ],
+});
+
+// De game meet niets zolang hij op zijn eigen domein draait: besluit van
+// Peter (28 augustus 2026), meten en testen gebeurt pas als de games in de
+// lesstof-app staan. Zonder VITE_TELEMETRIE_URL geeft maakZender geen zender
+// terug en meldt de kern nergens heen. Zet die variabele dus niet.
+const zender = maakZender({ url: import.meta.env.VITE_TELEMETRIE_URL });
+
+// namen voor de herkanslijst op het eindscherm
+const RONDE_NAMEN = {
+  r1: "De koffer",
+  r2: "Vertrouw je je meter?",
+  r3: "De drukmeting",
+  r4: "Het typeplaatje",
+  r5: "De vlamstroom",
+};
+
+// Controlemenu: zo ver moet de kern doorgespeeld zijn om op een scherm te
+// kunnen landen. Heel getal n: de eerste n rondes met kennisvraag af; met
+// een half erbij is ook de ronde erna af en staat haar kennisvraag nog open.
+const SPOEL_STAPPEN = {
+  m1intro: 0, r1: 0, r1mc: 0.5, r2: 1, r2mc: 1.5, m2intro: 2,
+  r3: 2, r3mc: 2.5, r4: 3, r4mc: 3.5, r5: 4, r5mc: 4.5, end: 5,
+};
+
+function doorspelenTot(sessie, screen) {
+  const stappen = SPOEL_STAPPEN[screen];
+  if (!stappen) return;
+  // React StrictMode voert initializers dubbel uit; alleen een verse sessie spoelen
+  if (sessie.stand.rondes.some((r) => r.pogingen > 0)) return;
+  const rondes = sessie.stand.rondes;
+  const heel = Math.floor(stappen);
+  const speel = (index, metVraag) => {
+    sessie.startRonde();
+    for (let h = 0; h < rondes[index].handelingen; h += 1) sessie.beoordeel("goed");
+    sessie.verder();
+    if (metVraag) {
+      sessie.beantwoordKennisvraag(true);
+      sessie.volgendeKennisvraag();
+    }
+  };
+  for (let i = 0; i < heel; i += 1) speel(i, true);
+  if (stappen % 1) speel(heel, false);
 }
 
 // ─── MC-VRAGENPOOLS ───
@@ -335,7 +391,7 @@ const R1_KAARTEN = [
   { id: "co2", label: "CO2-gehalte", zone: "berekend" },
 ];
 
-function RondeKoffer({ addScore, onDone }) {
+function RondeKoffer({ beoordeel, onDone }) {
   const [stap, setStap] = useState(0); // 0 = uitleg, 1 = interactie
   const [geplaatst, setGeplaatst] = useState({}); // kaartId -> zoneId
   const [popup, setPopup] = useState(null);
@@ -346,11 +402,11 @@ function RondeKoffer({ addScore, onDone }) {
     const kaart = R1_KAARTEN.find((k) => k.id === kaartId);
     if (!kaart || geplaatst[kaartId]) return undefined;
     if (kaart.zone === zoneId) {
-      addScore(5, point);
+      beoordeel("goed", point);
       setGeplaatst((prev) => ({ ...prev, [kaartId]: zoneId }));
       return "correct";
     }
-    addScore(-5, point);
+    beoordeel("fout", point, { slepen: true });
     if (kaartId === "co2" && zoneId === "rookgas") {
       setPopup({
         type: "wrong",
@@ -521,7 +577,7 @@ const R2_SCENARIOS = [
   },
 ];
 
-function RondeMeterVertrouwen({ addScore, onDone }) {
+function RondeMeterVertrouwen({ beoordeel, onDone }) {
   const [stap, setStap] = useState(0);
   const [idx, setIdx] = useState(0);
   const [gekozen, setGekozen] = useState(null);
@@ -532,8 +588,8 @@ function RondeMeterVertrouwen({ addScore, onDone }) {
   const kies = (i, e) => {
     if (gekozen !== null) return;
     setGekozen(i);
-    if (i === sc.goed) addScore(5, e);
-    else addScore(-5, e);
+    if (i === sc.goed) beoordeel("goed", e);
+    else beoordeel("fout", e);
   };
 
   const volgende = () => {
@@ -710,7 +766,7 @@ const R3_KNOPPEN = [
   { id: "hoog", label: "Te hoog" },
 ];
 
-function RondeDrukmeting({ addScore, onDone }) {
+function RondeDrukmeting({ beoordeel, onDone }) {
   const [stap, setStap] = useState(0);
   const [idx, setIdx] = useState(0);
   const [gekozen, setGekozen] = useState(null);
@@ -721,8 +777,8 @@ function RondeDrukmeting({ addScore, onDone }) {
   const kies = (id, e) => {
     if (gekozen !== null) return;
     setGekozen(id);
-    if (id === sc.goed) addScore(5, e);
-    else addScore(-5, e);
+    if (id === sc.goed) beoordeel("goed", e);
+    else beoordeel("fout", e);
   };
 
   const volgende = () => {
@@ -907,7 +963,7 @@ function Typeplaatje({ gekoppeld, handleDrop, alleenLezen = false }) {
   );
 }
 
-function RondeTypeplaatje({ addScore, onDone }) {
+function RondeTypeplaatje({ beoordeel, onDone }) {
   const [stap, setStap] = useState(0); // 0 uitleg, 1 koppelen, 2 metingen
   const [gekoppeld, setGekoppeld] = useState({}); // kaartId -> rijId
   const [idx, setIdx] = useState(0);
@@ -919,11 +975,11 @@ function RondeTypeplaatje({ addScore, onDone }) {
     const kaart = R4_DRUKKAARTEN.find((k) => k.id === kaartId);
     if (!kaart || gekoppeld[kaartId]) return undefined;
     if (kaart.rij === rijId) {
-      addScore(5, point);
+      beoordeel("goed", point);
       setGekoppeld((prev) => ({ ...prev, [kaartId]: rijId }));
       return "correct";
     }
-    addScore(-5, point);
+    beoordeel("fout", point, { slepen: true });
     return "wrong";
   };
 
@@ -933,8 +989,8 @@ function RondeTypeplaatje({ addScore, onDone }) {
   const kies = (id, e) => {
     if (gekozen !== null) return;
     setGekozen(id);
-    if (id === meting.goed) addScore(5, e);
-    else addScore(-5, e);
+    if (id === meting.goed) beoordeel("goed", e);
+    else beoordeel("fout", e);
   };
 
   const volgende = () => {
@@ -1095,7 +1151,7 @@ function ServiceDisplay({ regel1, regel2, groot, eenheid }) {
   );
 }
 
-function RondeVlamstroom({ addScore, onDone }) {
+function RondeVlamstroom({ beoordeel, onDone }) {
   const [stap, setStap] = useState(0); // 0 uitleg, 1 vlamstroom, 2 drukdalingsproef
   const [idx, setIdx] = useState(0);
   const [gekozen, setGekozen] = useState(null);
@@ -1108,8 +1164,8 @@ function RondeVlamstroom({ addScore, onDone }) {
   const kies = (id, e) => {
     if (gekozen !== null) return;
     setGekozen(id);
-    if (id === item.goed) addScore(5, e);
-    else addScore(-5, e);
+    if (id === item.goed) beoordeel("goed", e);
+    else beoordeel("fout", e);
   };
 
   const volgende = () => {
@@ -1230,7 +1286,7 @@ function StartScreen({ onStart }) {
         <div className="border-2 rounded-2xl p-4 max-w-sm w-full text-xs leading-relaxed" style={{ backgroundColor: C.bgCard, borderColor: C.beigeMid, color: C.brownText }}>
           <p className="font-bold mb-1">Zo werkt het</p>
           <p className="mb-1">Meestal klik of tik je op een antwoord. Bij het inpakken en het typeplaatje sleep je kaartjes (of tik je eerst op het kaartje en daarna op de plek waar het hoort).</p>
-          <p>Goede zet: +5 · foute zet: -5 · controlevraag goed: +10. Je hebt 5 hartjes; elke foute controlevraag kost er een. Zijn ze op, dan speel je die ronde opnieuw.</p>
+          <p>Een goede zet levert 100 punten op, een goede controlevraag ook. Een fout kost punten en een hartje. Je hebt 3 hartjes per ronde; zijn ze op, dan sluit de ronde en speel je verder met verse hartjes. Aan het eind kun je rondes herkansen. Foutloos spelen is vijf sterren.</p>
         </div>
         <GameButton onClick={onStart}>Start de game</GameButton>
       </div>
@@ -1238,18 +1294,21 @@ function StartScreen({ onStart }) {
   );
 }
 
-// ─── GAME OVER (hartjes op) ───
+// ─── RONDE GEFAALD (hartjes op) ───
+//
+// De kern sluit de ronde bij de derde fout en geeft verse hartjes; de game
+// toont alleen de uitleg. Herkansen kan aan het eind, met de beste poging.
 
-function GameOver({ onRestart }) {
+function RondeGefaald({ onVerder }) {
   return (
     <div className="fixed inset-0 bg-black/60 z-[150] flex items-center justify-center p-4">
       <div className="rounded-2xl border-2 shadow-2xl p-6 w-full max-w-sm text-center" style={{ backgroundColor: C.bgCard, borderColor: C.red }}>
         <AlertTriangle className="w-12 h-12 mx-auto mb-3" style={{ color: C.red }} />
         <h2 className="font-bold italic text-xl mb-2" style={{ color: C.brownText }}>Je hartjes zijn op</h2>
         <p className="text-sm mb-4" style={{ color: C.brown }}>
-          Geen probleem: van fouten leer je. Je speelt deze ronde opnieuw, met volle hartjes en de score die je aan het begin van de ronde had.
+          Geen probleem: van fouten leer je. Deze ronde sluit; je gaat verder met verse hartjes. Aan het eind kun je de ronde herkansen, en dan telt je beste poging.
         </p>
-        <GameButton onClick={onRestart} className="w-full">Speel deze ronde opnieuw</GameButton>
+        <GameButton onClick={onVerder} className="w-full">Verder</GameButton>
       </div>
     </div>
   );
@@ -1277,19 +1336,14 @@ const LEERMOMENTEN = [
 const RONDE_SCHERMEN = ["r1", "r2", "r3", "r4", "r5"];
 const MC_NAAR_RONDE = { r1mc: "r1", r2mc: "r2", r3mc: "r3", r4mc: "r4", r5mc: "r5" };
 
-export default function MeterkeuzeGame({ initialScreen = "start", onExit }) {
+export default function MeterkeuzeGame({ initialScreen = "start" }) {
   const [screen, setScreen] = useState(initialScreen);
-  const [score, setScore] = useState(0);
-  const [lives, setLives] = useState(5);
   const [aandacht, setAandacht] = useState([]);
   const juice = useGameJuice();
+  const { sessie, stand, herstart } = useSessie(maakOpzet, { zender });
 
-  // score bij de start van de huidige ronde, voor de herstart als de hartjes op zijn
-  const scoreBijRondeStart = useRef(0);
-  useEffect(() => {
-    if (RONDE_SCHERMEN.includes(screen)) scoreBijRondeStart.current = score;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen]);
+  // controlemenu-sprong: speel de kern door tot het gevraagde scherm
+  useState(() => doorspelenTot(sessie, initialScreen));
 
   // onthoudt waar deze speler de mist in ging; elk punt maar een keer
   const noteer = useCallback((les) => {
@@ -1297,61 +1351,82 @@ export default function MeterkeuzeGame({ initialScreen = "start", onExit }) {
     setAandacht((prev) => (prev.includes(les) ? prev : [...prev, les]));
   }, []);
 
-  const addScore = useCallback(
-    (pts, point) => {
-      setScore((prev) => Math.max(0, Math.min(MAX_SCORE, prev + pts)));
-      if (pts >= 0) juice.triggerCorrect(pts, point);
-      else juice.triggerWrong(pts, point);
+  // De ronde begint zodra het rondescherm in beeld komt
+  // (startRonde is idempotent zolang de ronde al bezig is).
+  useEffect(() => {
+    if (RONDE_SCHERMEN.includes(screen)) sessie.startRonde();
+  }, [screen, sessie]);
+
+  // Een ronde meldt alleen wat de speler deed; de kern bepaalt de punten en
+  // de levens, en sluit de ronde als hij vol of gefaald is.
+  const beoordeel = useCallback(
+    (uitkomst, point, opties) => {
+      const gevolg = sessie.beoordeel(uitkomst, opties);
+      if (uitkomst === "fout") juice.triggerWrong(gevolg.punten, point);
+      else juice.triggerCorrect(gevolg.punten, point);
     },
-    [juice]
+    [sessie, juice]
   );
 
-  const loseLife = useCallback(() => {
-    setLives((prev) => Math.max(0, prev - 1));
-    juice.triggerWrong();
-  }, [juice]);
+  // Staat de kern op het eind (ook direct na een herkansing), dan wint dat
+  // van het eigen schermpje; zo is er nooit een los eind-effect nodig.
+  const scherm = stand.fase === "eind" ? "end" : screen;
 
   const resetGame = () => {
+    herstart();
     setScreen("start");
-    setScore(0);
-    setLives(5);
     setAandacht([]);
   };
 
-  // hartjes op: niet de hele game opnieuw, maar de huidige ronde
-  const herstartRonde = () => {
-    const doel = MC_NAAR_RONDE[screen] ?? (RONDE_SCHERMEN.includes(screen) ? screen : null);
-    setLives(5);
-    if (!doel) {
-      resetGame();
-      return;
-    }
-    setScore(scoreBijRondeStart.current);
-    setScreen(doel);
-  };
-
   useEffect(() => {
-    if (screen === "end") {
+    if (scherm === "end") {
       juice.triggerLevelUp();
-      meldVoortgang({ missie: 2, ronde: 3, score, maxScore: MAX_SCORE, completed: true });
+      meldVoortgang({
+        missie: 2,
+        ronde: 3,
+        score: Math.max(0, sessie.stand.punten),
+        maxScore: sessie.stand.haalbaar,
+        completed: true,
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen]);
+  }, [scherm]);
 
-  const showProgress = !["start", "end"].includes(screen);
-  const [missie, ronde] = SCREEN_INFO[screen] ?? [1, 1];
+  const showProgress = !["start", "end"].includes(scherm);
+  const [missie, ronde] = SCREEN_INFO[scherm] ?? [1, 1];
+  // derde fout: de kern sloot de ronde als gefaald en gaf verse levens
+  const gefaald = stand.fase === "rondeklaar" && stand.ronde?.status === "gefaald";
+
+  // Een ronde is af: door naar de controlevraag. Sluit de kernronde ook als
+  // er handelingen open bleven (een fout consumeert hier het scenario).
+  const rondeAf = (mcScreen) => {
+    sessie.rondeKlaar();
+    if (sessie.stand.fase === "rondeklaar") sessie.verder();
+    if (sessie.stand.fase === "kennisvraag") setScreen(mcScreen);
+  };
 
   const mc = (pool, next, opts = {}) => (
     <div className="flex-1 flex flex-col items-center p-6">
       <StepBanner step={2} />
       <MCControle
         pool={pool}
-        addScore={addScore}
-        loseLife={loseLife}
+        beantwoord={(goed) => {
+          if (sessie.stand.fase !== "kennisvraag" || sessie.stand.kennisvraag?.beantwoord) return;
+          sessie.beantwoordKennisvraag(goed);
+          if (goed) juice.triggerCorrect(100);
+          else juice.triggerWrong();
+        }}
         noteer={noteer}
         onComplete={() => {
-          meldVoortgang({ missie, ronde, score, maxScore: MAX_SCORE, completed: false });
-          setScreen(next);
+          meldVoortgang({
+            missie,
+            ronde,
+            score: Math.max(0, sessie.stand.punten),
+            maxScore: sessie.stand.haalbaar,
+            completed: false,
+          });
+          sessie.volgendeKennisvraag();
+          if (next !== "end") setScreen(next);
         }}
         {...opts}
       />
@@ -1366,11 +1441,13 @@ export default function MeterkeuzeGame({ initialScreen = "start", onExit }) {
           className="max-w-[800px] w-full mx-auto flex flex-col min-h-screen shadow-lg overflow-x-hidden"
           style={{ backgroundColor: C.bgPage, animation: juice.shaking ? "shake 0.3s ease-in-out" : "none" }}
         >
-          {showProgress && <ProgressBar currentMission={missie} currentRound={ronde} score={score} lives={lives} />}
+          {showProgress && (
+            <ProgressBar currentMission={missie} currentRound={ronde} score={Math.max(0, stand.punten)} lives={stand.levens} />
+          )}
 
-          {screen === "start" && <StartScreen onStart={() => setScreen("m1intro")} />}
+          {scherm === "start" && <StartScreen onStart={() => setScreen("m1intro")} />}
 
-          {screen === "m1intro" && (
+          {scherm === "m1intro" && (
             <IntroScreen title="Missie 1: Kies je meter" buttonText="Aan de slag" onNext={() => setScreen("r1")}>
               <div className="leading-relaxed" style={{ color: C.brownText }}>
                 <p className="mb-2 flex justify-center"><Wrench className="w-8 h-8" style={{ color: C.olive }} /></p>
@@ -1382,13 +1459,13 @@ export default function MeterkeuzeGame({ initialScreen = "start", onExit }) {
             </IntroScreen>
           )}
 
-          {screen === "r1" && <RondeKoffer addScore={addScore} onDone={() => setScreen("r1mc")} />}
-          {screen === "r1mc" && mc(POOL_R1, "r2")}
+          {scherm === "r1" && <RondeKoffer beoordeel={beoordeel} onDone={() => rondeAf("r1mc")} />}
+          {scherm === "r1mc" && mc(POOL_R1, "r2")}
 
-          {screen === "r2" && <RondeMeterVertrouwen addScore={addScore} onDone={() => setScreen("r2mc")} />}
-          {screen === "r2mc" && mc(POOL_R2, "m2intro")}
+          {scherm === "r2" && <RondeMeterVertrouwen beoordeel={beoordeel} onDone={() => rondeAf("r2mc")} />}
+          {scherm === "r2mc" && mc(POOL_R2, "m2intro")}
 
-          {screen === "m2intro" && (
+          {scherm === "m2intro" && (
             <IntroScreen title="Missie 2: Meet aan de ketel" buttonText="Naar de ketel" onNext={() => setScreen("r3")}>
               <div className="leading-relaxed" style={{ color: C.brownText }}>
                 <p className="mb-2 flex justify-center"><Gauge className="w-8 h-8" style={{ color: C.olive }} /></p>
@@ -1400,29 +1477,29 @@ export default function MeterkeuzeGame({ initialScreen = "start", onExit }) {
             </IntroScreen>
           )}
 
-          {screen === "r3" && <RondeDrukmeting addScore={addScore} onDone={() => setScreen("r3mc")} />}
-          {screen === "r3mc" && mc(POOL_R3, "r4")}
+          {scherm === "r3" && <RondeDrukmeting beoordeel={beoordeel} onDone={() => rondeAf("r3mc")} />}
+          {scherm === "r3mc" && mc(POOL_R3, "r4")}
 
-          {screen === "r4" && <RondeTypeplaatje addScore={addScore} onDone={() => setScreen("r4mc")} />}
-          {screen === "r4mc" && mc(POOL_R4, "r5")}
+          {scherm === "r4" && <RondeTypeplaatje beoordeel={beoordeel} onDone={() => rondeAf("r4mc")} />}
+          {scherm === "r4mc" && mc(POOL_R4, "r5")}
 
-          {screen === "r5" && <RondeVlamstroom addScore={addScore} onDone={() => setScreen("r5mc")} />}
-          {screen === "r5mc" && mc(POOL_R5, "end", { lastRound: true })}
+          {scherm === "r5" && <RondeVlamstroom beoordeel={beoordeel} onDone={() => rondeAf("r5mc")} />}
+          {scherm === "r5mc" && mc(POOL_R5, "end", { lastRound: true })}
 
-          {screen === "end" && (
-            <EndScreen
-              score={score}
-              maxScore={MAX_SCORE}
-              lives={lives}
-              text="Sterk werk! Je pakt voortaan de juiste meter voor elke parameter, je vertrouwt alleen op een gekalibreerd instrument en je rekent de meetonzekerheid mee. En aan de ketel weet je precies wat de manometer, het typeplaatje en GM008 je vertellen."
+          {scherm === "end" && (
+            <EindschermKern
+              sessie={sessie}
+              stand={stand}
+              tekst="Sterk werk! Je pakt voortaan de juiste meter voor elke parameter, je vertrouwt alleen op een gekalibreerd instrument en je rekent de meetonzekerheid mee. En aan de ketel weet je precies wat de manometer, het typeplaatje en GM008 je vertellen."
+              rondeNamen={RONDE_NAMEN}
               leermomenten={LEERMOMENTEN}
               aandacht={aandacht}
-              onRestart={resetGame}
-              onExit={onExit}
+              onHerkans={(rondeId) => setScreen(rondeId)}
+              onOpnieuw={resetGame}
             />
           )}
 
-          {lives === 0 && screen !== "end" && <GameOver onRestart={herstartRonde} />}
+          {gefaald && <RondeGefaald onVerder={() => rondeAf(`${stand.ronde.id}mc`)} />}
 
           <div className="py-2 text-center text-[10px]" style={{ color: C.brown }}>
             PractiQ · Vakmanschap CO · MicroGame · De Gereedschapskist · eindterm 8.3, leerdoelen 16 en 17
